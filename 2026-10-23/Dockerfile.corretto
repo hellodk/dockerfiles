@@ -1,0 +1,11 @@
+# Released 2026-10-23 (CVE remediation). See README.md in this directory.
+FROM amazoncorretto:21.0.12-alpine
+RUN apk upgrade --no-cache && rm -rf /var/cache/apk/*
+RUN addgroup -S -g 65532 app \
+ && adduser  -S -u 65532 -G app -h /app -s /sbin/nologin app \
+ && mkdir -p /app && chown app:app /app
+WORKDIR /app
+USER app
+EXPOSE 9966
+ENTRYPOINT []
+CMD []

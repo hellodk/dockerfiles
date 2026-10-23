@@ -1,4 +1,4 @@
-FROM golang:1.26-alpine3.24
+FROM golang:1.26.10-alpine3.24
 RUN apk upgrade --no-cache && rm -rf /var/cache/apk/*
 RUN addgroup -S -g 65532 app \
  && adduser  -S -u 65532 -G app -h /app -s /sbin/nologin app \

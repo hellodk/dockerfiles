@@ -4,10 +4,27 @@ This directory is the timezone revision of the six 2026-10-23 base images.
 It carries forward the same CVE fixes and adds an explicit **Asia/Kolkata
 (IST)** default to every image.
 
-> **Status: Dockerfiles updated and locally verified, not published.**
-> The six tags pushed on 2026-10-23 (`*-2026-10-23`) still default to UTC.
-> They must not be overwritten. A future push needs a fresh date tag, or a
-> same-day suffix such as `-2026-10-23-ist`.
+> **Status: published 2026-10-23.**
+> The six `*-2026-10-23-ist` tags are live on Quay. The earlier
+> `*-2026-10-23` tags remain the UTC builds and were not overwritten.
+
+## Published tags
+
+Each tag was deleted locally, re-pulled from Quay by tag, and rescanned after
+the push. The digest printed after the pull matched the push digest.
+
+| Image | Tag | Manifest digest | Trivy | Quay |
+|---|---|---|---|---|
+| Temurin 21 | `temurin-4.0.2-java21-2026-10-23-ist` | `sha256:4ca12182db9dd0184e01f1cb8b22cd615f5073029448057eb2d40dba8bdbab54` | **0** | **0** |
+| Corretto 21 | `corretto-4.0.2-java21-2026-10-23-ist` | `sha256:e6bf8938001bcb1558d61ad524d3a903d7c3506483ef86eaecb58d8caabcb88c` | **0** | **0** |
+| Hummingbird 21 | `hummingbird-4.0.2-java21-2026-10-23-ist` | `sha256:c36586c183faad267ebd8700704fdb514eb222656393e1fd0c8f93fe506764af` | **0** | 9 (no fix) |
+| Go 1.26 | `golang-1.26-2026-10-23-ist` | `sha256:b7308794b9922b20784ef4a0fec280f4b8069c4437a815899a421ab3da15bc1a` | **0** | **0** |
+| Rust 1.99 | `rust-1.99-2026-10-23-ist` | `sha256:b5eec0f2860809e028bcd4a6db19832c301a3df3e9974f93d2089e74b0cc6a41` | **0** | **0** |
+| Python 3.14 | `python-3.14-2026-10-23-ist` | `sha256:8c293224049234485c2e76f12dbbecf90c1b29ba31cebf9a25280898fc9a4edc` | **0** | **0** |
+
+The tags also carry OCI provenance labels: `image.source`, `image.revision`
+(`1e9ab61`), `image.version` (`2026-10-23-ist`), `image.created`
+(`2026-10-23T02:04:57Z`), `image.title` and `image.description`.
 
 ## Timezone contract
 
@@ -38,13 +55,12 @@ with `-e TZ=...`. The image default is IST.
 
 ## Verification
 
-Built locally with `docker build --pull --no-cache` on 2026-10-23 from these
-Dockerfiles. Local candidate tags were `tz-test:<component>`; they were not
-pushed.
+Built with `docker build --pull --no-cache` on 2026-10-23 from these
+Dockerfiles, pushed to Quay, then re-pulled and rescanned by tag.
 
 | Probe | Result |
 |---|---|
-| `date` in Temurin, Corretto, Go, Rust, Python | `2026-10-23 07:28:xx IST +0530` |
+| `date` in Temurin, Corretto, Go, Rust, Python | `2026-10-23 07:35:xx IST +0530` |
 | `date -u` in the same images | UTC, unchanged |
 | `env -u TZ date` (unset `TZ`) | IST via `/etc/localtime` |
 | Java `TimeZone.getDefault()` in Temurin, Corretto, Hummingbird | `Asia/Kolkata`, `+05:30` |
@@ -57,19 +73,22 @@ pushed.
 | Python `pip` | absent |
 
 Trivy 0.70.0, vulnerability DB 2026-10-22 13:15 UTC, full
-`UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL` scan:
+`UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL` scan, plus Quay's own scan of each pushed
+manifest:
 
-| Candidate image | Trivy findings |
-|---|---|
-| Temurin 21 | **0** |
-| Corretto 21 | **0** |
-| Hummingbird 21 | **0** |
-| Go 1.26 | **0** |
-| Rust 1.99 | **0** |
-| Python 3.14 | **0** |
+| Published image | Trivy | Quay |
+|---|---|---|
+| Temurin 21 | **0** | **0** |
+| Corretto 21 | **0** | **0** |
+| Hummingbird 21 | **0** | 9 (unfixed) |
+| Go 1.26 | **0** | **0** |
+| Rust 1.99 | **0** | **0** |
+| Python 3.14 | **0** | **0** |
 
 Adding tzdata introduced no new findings. Hummingbird's Quay-only RHEL VEX
 rows are unchanged and still have no fixed versions; see the CVE table below.
+Quay initially returned `queued` for the new manifests; the final counts above
+are after all six reported `scanned`.
 
 ## CVE fixes carried forward
 
@@ -91,35 +110,26 @@ normalized count is one. The blog in
 `~/Documents/blogs/2026-10-23-scanner-disagreement/` explains the Trivy/Quay
 disagreement in detail.
 
-## Build and publish when ready
+## Published builds
 
-Do not overwrite any published tag. Replace `<next-push-date>` with the actual
-push date, or use `2026-10-23-ist` if publishing this same-day revision.
-
-```bash
-cd /home/dk/Documents/git/dockerfiles
-
-docker build --pull --no-cache -f 2026-10-23-ist/Dockerfile.temurin \
-  -t quay.io/hellodk/base-image:temurin-4.0.2-java21-<next-push-date> 2026-10-23-ist
-docker build --pull --no-cache -f 2026-10-23-ist/Dockerfile.corretto \
-  -t quay.io/hellodk/base-image:corretto-4.0.2-java21-<next-push-date> 2026-10-23-ist
-docker build --pull --no-cache -f 2026-10-23-ist/Dockerfile.hummingbird \
-  -t quay.io/hellodk/base-image:hummingbird-4.0.2-java21-<next-push-date> 2026-10-23-ist
-docker build --pull --no-cache -f 2026-10-23-ist/Dockerfile.golang \
-  -t quay.io/hellodk/base-image:golang-1.26-<next-push-date> 2026-10-23-ist
-docker build --pull --no-cache -f 2026-10-23-ist/Dockerfile.rust \
-  -t quay.io/hellodk/base-image:rust-1.99-<next-push-date> 2026-10-23-ist
-docker build --pull --no-cache -f 2026-10-23-ist/Dockerfile.python \
-  -t quay.io/hellodk/base-image:python-3.14-<next-push-date> 2026-10-23-ist
-```
-
-Then scan each result before pushing:
+These tags are already published; do not rebuild over them. The build used
+`docker build --pull --no-cache` from this directory and the OCI labels listed
+above. The six pushes succeeded, and each manifest was then re-pulled and
+rescanned.
 
 ```bash
-trivy image --skip-version-check --scanners vuln \
-  --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL \
-  quay.io/hellodk/base-image:<tag>
+docker build --pull --no-cache \
+  --label org.opencontainers.image.source=https://github.com/hellodk/dockerfiles \
+  --label org.opencontainers.image.revision=1e9ab61 \
+  --label org.opencontainers.image.version=2026-10-23-ist \
+  --label org.opencontainers.image.created=2026-10-23T02:04:57Z \
+  --label org.opencontainers.image.title=base-image-temurin \
+  --label "org.opencontainers.image.description=hellodk temurin base image, IST timezone, 2026-10-23 CVE fixes" \
+  -f 2026-10-23-ist/Dockerfile.temurin \
+  -t quay.io/hellodk/base-image:temurin-4.0.2-java21-2026-10-23-ist \
+  2026-10-23-ist
 ```
 
-Publish the new tag only if that scan is clean and the timezone probes above
-still pass. Do not retag the new build as `*-2026-10-23`.
+The other five were built the same way with their own `image.title` and tag.
+The original `*-2026-10-23` tags remain the UTC builds. A future change must
+use a new date or suffix and must not overwrite either set.

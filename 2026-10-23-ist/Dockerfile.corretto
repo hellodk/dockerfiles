@@ -1,0 +1,16 @@
+# IST timezone revision, 2026-10-23. See README.md in this directory.
+FROM amazoncorretto:21.0.12-alpine
+ENV TZ=Asia/Kolkata
+RUN apk upgrade --no-cache \
+ && apk add --no-cache tzdata \
+ && cp /usr/share/zoneinfo/Asia/Kolkata /etc/localtime \
+ && echo "Asia/Kolkata" > /etc/timezone \
+ && rm -rf /var/cache/apk/*
+RUN addgroup -S -g 65532 app \
+ && adduser  -S -u 65532 -G app -h /app -s /sbin/nologin app \
+ && mkdir -p /app && chown app:app /app
+WORKDIR /app
+USER app
+EXPOSE 9966
+ENTRYPOINT []
+CMD []

@@ -1,5 +1,10 @@
 FROM python:3.14-alpine3.24
-RUN apk upgrade --no-cache && rm -rf /var/cache/apk/*
+ENV TZ=Asia/Kolkata
+RUN apk upgrade --no-cache \
+ && apk add --no-cache tzdata \
+ && cp /usr/share/zoneinfo/Asia/Kolkata /etc/localtime \
+ && echo "Asia/Kolkata" > /etc/timezone \
+ && rm -rf /var/cache/apk/*
 RUN rm -rf /usr/local/lib/python3.14/site-packages/pip \
           /usr/local/lib/python3.14/site-packages/pip-*.dist-info \
           /usr/local/lib/python3.14/ensurepip \

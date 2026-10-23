@@ -14,6 +14,11 @@ unless a Quay column or sentence says otherwise.
 - Registry: `quay.io/hellodk/base-image`
 - Platform scanned: `linux/amd64`
 
+> **Timezone status:** these six published tags default to UTC. The IST
+> revision is in [`../2026-10-23-ist/`](../2026-10-23-ist/README.md); its
+> Dockerfiles are locally verified but not published. Do not assume the
+> tags above are IST.
+
 Scope: the Java **base** images (Temurin, Corretto, Hummingbird), plus Go,
 Rust and Python. The `ubi9` / `ubi-micro` images are application images (they
 carry `/app/app.jar`), not language bases, and are not part of this change.

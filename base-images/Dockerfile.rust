@@ -1,5 +1,10 @@
 FROM rust:1-alpine3.24
-RUN apk upgrade --no-cache && rm -rf /var/cache/apk/*
+ENV TZ=Asia/Kolkata
+RUN apk upgrade --no-cache \
+ && apk add --no-cache tzdata \
+ && cp /usr/share/zoneinfo/Asia/Kolkata /etc/localtime \
+ && echo "Asia/Kolkata" > /etc/timezone \
+ && rm -rf /var/cache/apk/*
 RUN addgroup -S -g 65532 app \
  && adduser  -S -u 65532 -G app -h /app -s /sbin/nologin app \
  && mkdir -p /app/.cargo && chown -R app:app /app

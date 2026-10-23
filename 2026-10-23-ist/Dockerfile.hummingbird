@@ -1,0 +1,15 @@
+# IST timezone revision, 2026-10-23. See README.md in this directory.
+# Hummingbird has no shell or package manager; source zoneinfo from a builder.
+FROM alpine:3.24 AS tzdata
+RUN apk add --no-cache tzdata \
+ && echo "Asia/Kolkata" > /etc/timezone
+
+FROM registry.access.redhat.com/hi/openjdk:21-runtime
+ENV TZ=Asia/Kolkata
+COPY --from=tzdata /usr/share/zoneinfo /usr/share/zoneinfo
+COPY --from=tzdata /etc/timezone /etc/timezone
+COPY --from=tzdata /usr/share/zoneinfo/Asia/Kolkata /etc/localtime
+WORKDIR /app
+EXPOSE 9966
+ENTRYPOINT []
+CMD []

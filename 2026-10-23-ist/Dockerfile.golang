@@ -1,0 +1,16 @@
+# IST timezone revision, 2026-10-23. See README.md in this directory.
+FROM golang:1.26.10-alpine3.24
+ENV TZ=Asia/Kolkata
+RUN apk upgrade --no-cache \
+ && apk add --no-cache tzdata \
+ && cp /usr/share/zoneinfo/Asia/Kolkata /etc/localtime \
+ && echo "Asia/Kolkata" > /etc/timezone \
+ && rm -rf /var/cache/apk/*
+RUN addgroup -S -g 65532 app \
+ && adduser  -S -u 65532 -G app -h /app -s /sbin/nologin app \
+ && mkdir -p /app/go /app/.cache/go && chown -R app:app /app
+ENV GOPATH=/app/go GOCACHE=/app/.cache/go GOMODCACHE=/app/go/pkg/mod GOFLAGS=-buildvcs=false
+WORKDIR /app
+USER app
+ENTRYPOINT []
+CMD []

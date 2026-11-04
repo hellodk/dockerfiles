@@ -1,13 +1,31 @@
-# Pin the version and the multi-arch index digest. No apk upgrade: the base
-# digest refresh is the update path (see docs/base-image-pipeline.md).
+# Node 22.23.4 runtime base with bash, tini and IST timezone.
+# Base pinned by tag + multi-arch index digest. No apk upgrade: the digest
+# refresh is the update path (see docs/base-image-pipeline.md).
 FROM node:22.23.4-alpine3.24@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914
+
+ENV TZ=Asia/Kolkata \
+    HOME=/home/hellodk
+
+# tini: PID 1 / signal reaping. bash: requested interactive shell.
+# tzdata: the IST zone (Alpine has no zoneinfo by default).
+RUN apk add --no-cache bash tini tzdata \
+ && cp /usr/share/zoneinfo/Asia/Kolkata /etc/localtime \
+ && echo "Asia/Kolkata" > /etc/timezone \
+ && rm -rf /var/cache/apk/*
+
+# npm/npx/corepack are removed from the runtime image by design.
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
  && rm -f  /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
-RUN addgroup -S -g 65532 app \
- && adduser  -S -u 65532 -G app -h /app -s /sbin/nologin app \
- && mkdir -p /app && chown app:app /app
-WORKDIR /app
-USER app
+
+# UID/GID 65532 is the repo's non-root convention. The base's `node` user
+# already owns 1000, so it is left untouched.
+RUN addgroup -S -g 65532 hellodk \
+ && adduser  -S -D -u 65532 -G hellodk -h /home/hellodk -s /bin/bash hellodk \
+ && mkdir -p /home/hellodk \
+ && chown -R hellodk:hellodk /home/hellodk
+
+WORKDIR /home/hellodk
+USER hellodk
 EXPOSE 3000
-ENTRYPOINT []
-CMD []
+ENTRYPOINT ["/sbin/tini", "--"]
+CMD ["/bin/bash"]

@@ -4,6 +4,69 @@ This directory contains a reproducible Kubernetes + Docker demonstration and dee
 
 ---
 
+## Root Cause Analysis (RCA)
+
+### Symptom
+After migrating a Go HTTP service from a UBI (`glibc`) base image to `alpine:latest`, the container starts and serves requests, but Dynatrace reports the process as `ld-musl-x86_64.so.1` or **Unknown service** with no Go deep monitoring, no PurePaths/spans, and no Go profiling data.
+
+### Root Causes
+1. **Dynamic Linker Hijacking + OneAgent Blocklist (`glibc` binary + `libc6-compat`/`gcompat` on Alpine)**
+   - The Go binary was compiled against `glibc` (`PT_INTERP: /lib64/ld-linux-x86-64.so.2`) and run on Alpine using `libc6-compat` / `gcompat`.
+   - `gcompat` / `libc6-compat` intercepts execution and re-launches the binary via `/lib/ld-musl-x86_64.so.1` with `libgcompat.so.0` preloaded.
+   - As a result, the kernel sets `/proc/<pid>/exe` to `/lib/ld-musl-x86_64.so.1`, which is **explicitly blocklisted** in Dynatrace OneAgent's `ruxitagentproc.conf` (`[blocklist] ExecutableFilter ...,"ld-musl-x86_64.so.1"`). Running a `glibc` binary through `gcompat`/`libc6-compat` on Alpine is also officially unsupported by Dynatrace.
+2. **Go Internal Linker Suppression on `musl` (`AGENT_INJECTION_SUPPRESSION_REASON_GO_MUSL_LIBC_WITH_INTERNAL_LINKER`)**
+   - Recompiling on `golang:1.23-alpine` with `CGO_ENABLED=1` alone (without `-ldflags="-linkmode=external"`) still uses Go's internal linker for standard packages such as `net/http`.
+   - OneAgent's Go module (`liboneagentgo.so`) explicitly suppresses injection on `musl` binaries linked with Go's internal linker, loading only `liboneagentproc.so` and producing `0` APM spans.
+
+### Resolution
+- Remove `libc6-compat` and `gcompat` from the Alpine runtime image.
+- Build the Go binary inside an Alpine builder (`golang:1.23-alpine` + `gcc` + `musl-dev`) using `CGO_ENABLED=1` **and** `-ldflags="-linkmode=external"` so `gcc`/`ld` links `musl` externally.
+
+### Validation
+- **`demo-working:v2`**: `/proc/7/exe` $\rightarrow$ `/home/hellodk/service`; `liboneagentgo.so`, `libdwarf.so`, and `libelf.so.1` loaded; Go agent log reported `Injection status: Success`, `cpuSampling = 1`, `allocationSampling = 1`; Dynatrace detected `SERVICE` `demo-working` with `2,588` captured spans.
+- **`demo-broken:v2`**: `/proc/7/exe` $\rightarrow$ `/lib/ld-musl-x86_64.so.1`; only `liboneagentproc.so` mapped; `0` APM services and `0` spans captured under identical HTTP load.
+
+---
+
+## Correct `go build` Command for Alpine + Dynatrace OneAgent
+
+Install the C toolchain in your Alpine builder stage and compile with external linking enabled:
+
+```dockerfile
+FROM --platform=linux/amd64 golang:1.23-alpine AS builder
+RUN apk add --no-cache gcc musl-dev
+WORKDIR /src
+COPY go.mod go.sum* ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=1 GOOS=linux GOARCH=amd64 \
+    go build -ldflags="-linkmode=external" -o /out/service .
+```
+
+### Why Each Flag Matters
+- **`CGO_ENABLED=1`**: Produces a dynamically linked ELF binary (`PT_INTERP: /lib/ld-musl-x86_64.so.1`) so `LD_PRELOAD` (`liboneagentproc.so`) and `liboneagentgo.so` attach cleanly without needing static Go injection (`oneagentdynamizer`).
+- **`-ldflags="-linkmode=external"`**: Forces Go to link via `gcc` (`musl-dev`) instead of Go's internal linker, avoiding `AGENT_INJECTION_SUPPRESSION_REASON_GO_MUSL_LIBC_WITH_INTERNAL_LINKER`.
+- **`GOOS=linux GOARCH=amd64`** *(or `arm64` matching your target node architecture)*: Ensures the binary architecture matches the runtime Alpine image and OneAgent code modules.
+
+### Flags & Packages to Avoid
+- **Do not add `libc6-compat` or `gcompat`** to the runtime Alpine image.
+- **Avoid stripping Go symbols/DWARF with `-ldflags="-s -w"`** unless you have verified `Go stripped binaries` support in your OneAgent version and environment settings.
+- **Avoid `CGO_ENABLED=0`** if you rely on standard `LD_PRELOAD` OneAgent injection on Alpine without enabling static Go injection (`Enable Go static application monitoring` + `injectionRules`).
+
+### Pre-Deploy Binary Verification
+Confirm inside the built image that the binary points directly to `musl` and not `glibc`:
+
+```bash
+readelf -l /out/service | grep interpreter
+# Expected: [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+
+ldd /out/service
+# Expected: libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1
+# (must NOT show /lib64/ld-linux-x86-64.so.2 or libc.so.6)
+```
+
+---
+
 ## Summary Comparison
 
 | Aspect | Use Case 1: Broken (`glibc` + `libc6-compat`) | Use Case 2: Working (Native `musl` + External Linker) |

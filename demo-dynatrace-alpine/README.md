@@ -85,6 +85,68 @@ ldd /out/service
 
 ---
 
+## Architecture & Execution Flow Diagrams
+
+### 1. Broken (`glibc` + `libc6-compat`) vs. Working (Native `musl` + External Linker)
+
+```mermaid
+flowchart LR
+    subgraph Broken["Use Case 1: Broken (glibc + libc6-compat on Alpine)"]
+        direction TB
+        B1["Go Build on Bookworm (CGO_ENABLED=1)"] --> B2["ELF PT_INTERP: /lib64/ld-linux-x86-64.so.2"]
+        B2 --> B3["Alpine + libc6-compat Redirects to /lib/ld-musl-x86_64.so.1"]
+        B3 --> B4["Kernel sets /proc/pid/exe = /lib/ld-musl-x86_64.so.1"]
+        B4 --> B5["OneAgent ruxitagentproc.conf Blocklist Matches ld-musl-x86_64.so.1"]
+        B5 --> B6["Result: Only liboneagentproc.so Mapped / 0 Services / 0 Spans"]
+    end
+
+    subgraph Working["Use Case 2: Working (Native musl + External Linker on Alpine)"]
+        direction TB
+        W1["Go Build on Alpine (CGO_ENABLED=1, -linkmode=external)"] --> W2["ELF PT_INTERP: /lib/ld-musl-x86_64.so.1"]
+        W2 --> W3["Alpine Runtime (No libc6-compat, Direct Execution)"]
+        W3 --> W4["Kernel sets /proc/pid/exe = /home/hellodk/service"]
+        W4 --> W5["liboneagentproc.so Loads liboneagentgo.so + libdwarf.so + libelf.so.1"]
+        W5 --> W6["Result: Go Service Detected / 2,588 Spans / CPU & Alloc Sampling"]
+    end
+```
+
+### 2. Go Linker Decision Tree on Alpine (`musl`)
+
+```mermaid
+flowchart TD
+    Start["Building Go Binary on Alpine (musl)"] --> CGO{"CGO_ENABLED=1?"}
+    CGO -- "No (CGO_ENABLED=0)" --> Static["Static ELF (No PT_INTERP)"]
+    Static --> StaticRes["LD_PRELOAD Skipped; Requires oneagentdynamizer Static Go Mode"]
+    CGO -- "Yes (CGO_ENABLED=1)" --> Linker{"Linker Mode?"}
+    Linker -- "Default (Internal Linker)" --> Internal["Go Internal Linker (.hash, No External libc Startup)"]
+    Internal --> InternalRes["Suppressed: AGENT_INJECTION_SUPPRESSION_REASON_GO_MUSL_LIBC_WITH_INTERNAL_LINKER"]
+    Linker -- "-ldflags='-linkmode=external'" --> External["gcc + musl-dev External Linker"]
+    External --> ExternalRes["Dynamic musl ELF -> liboneagentgo.so Injected Cleanly"]
+```
+
+### 3. Kubernetes (`k0s`) OneAgent Injection & Telemetry Pipeline
+
+```mermaid
+sequenceDiagram
+    participant DK as DynaKube CR
+    participant OP as dynatrace-operator
+    participant WH as dynatrace-webhook
+    participant CSI as oneagent-csi-driver (/var/lib/k0s/kubelet)
+    participant POD as demo-working Pod (poc namespace)
+    participant AG as ActiveGate / Dynatrace Grail
+
+    DK->>OP: Reconcile cloudNativeFullStack (namespace: poc)
+    Note over OP: Skips dynatrace namespace; labels poc for injection
+    OP->>WH: Sync ruxitagentproc.json & bootstrapper config
+    WH->>POD: Inject initContainer + LD_PRELOAD + volume mounts
+    CSI->>POD: Mount OneAgent binaries (linux-musl-x86-64)
+    POD->>POD: tini spawns /home/hellodk/service
+    POD->>POD: liboneagentproc.so loads liboneagentgo.so
+    POD->>AG: Send spans (GET /chain, /hello, /health) & Go profiling
+```
+
+---
+
 ## Use Case 1: Why `glibc` + `libc6-compat` / `gcompat` on Alpine Breaks Dynatrace
 
 Many teams migrating from UBI to Alpine keep an existing CI build that compiles a Go binary with `CGO_ENABLED=1` on a `glibc` host/container (`golang:1.23-bookworm`, RHEL/UBI, Ubuntu), then copy the binary into `alpine:latest` and install `libc6-compat` (or `gcompat`) so it can start.
@@ -246,3 +308,70 @@ If you are running a closed-source/third-party `glibc` binary and cannot recompi
    ```
 2. **Fix Process Naming** (for OS/container metrics) using **Dynatrace Declarative Process Grouping** matched on `cmdline` instead of `/proc/<pid>/exe`.
 3. **Use OpenTelemetry (OTLP)** to export traces, metrics, and logs to Dynatrace (`/api/v2/otlp`), which does not rely on `LD_PRELOAD` or `PT_INTERP`.
+
+---
+
+## Glossary of Terms
+
+### Linux, C Libraries, and Binary Execution
+
+- **ABI (Application Binary Interface)**: The low-level binary contract between compiled code and libraries/kernel (calling conventions, struct layouts, symbol versions, thread-local storage). `glibc` and `musl` have incompatible ABIs.
+- **Alpine Linux (`alpine:latest`)**: A minimal Linux distribution built around `musl libc` and BusyBox rather than `glibc`.
+- **Dynamic Linker / Program Interpreter**: The OS component loaded by the kernel at `execve()` to map shared libraries (`.so` files) and resolve symbols before `main()` runs (for example, `/lib64/ld-linux-x86-64.so.2` on `glibc` systems and `/lib/ld-musl-x86_64.so.1` on Alpine).
+- **ELF (Executable and Linkable Format)**: The standard binary file format for Linux executables and shared libraries.
+- **`execve()`**: The Linux system call that replaces the current process image with a new executable. Whatever binary path is passed to `execve()` becomes `/proc/<pid>/exe`.
+- **`gcompat` (`libgcompat.so.0`)**: An Alpine compatibility layer providing a glibc loader stub and wrapper functions for common `glibc` symbols not present in `musl`.
+- **`glibc` (GNU C Library)**: The standard C library used by RHEL/UBI, Debian, and Ubuntu.
+- **`ldd`**: A command-line utility that prints the shared libraries and dynamic linker required by an executable.
+- **`ld-linux-x86-64.so.2`**: The `glibc` x86_64 dynamic linker (`/lib64/ld-linux-x86-64.so.2`).
+- **`ld-musl-x86_64.so.1`**: The `musl` x86_64 dynamic linker and C runtime (`/lib/ld-musl-x86_64.so.1`).
+- **`LD_PRELOAD` and `/etc/ld.so.preload`**: Mechanisms that tell the dynamic linker to load specified shared libraries (such as `liboneagentproc.so`) into a dynamically linked process before all other libraries.
+- **`libc6-compat`**: An Alpine package that creates symlinks from `glibc` library names (`libc.so.6`, `ld-linux-x86-64.so.2`) to Alpine's `musl` runtime. It does not install real `glibc`.
+- **`musl` (`musl libc`)**: The lightweight C standard library used by Alpine Linux.
+- **`/proc/<pid>/cmdline`**: Linux procfs file exposing the null-separated command-line arguments passed to process `<pid>`.
+- **`/proc/<pid>/exe`**: Linux procfs symlink pointing to the actual ELF binary executed by the kernel for process `<pid>`.
+- **`/proc/<pid>/maps`**: Linux procfs file listing every memory-mapped binary and shared library (`.so`) currently loaded in process `<pid>`.
+- **`PT_INTERP`**: The ELF program header specifying the exact path of the dynamic linker/program interpreter for a dynamically linked binary.
+- **`readelf`**: A binary inspection tool (`binutils`) used to inspect ELF headers, program headers (`PT_INTERP`), sections, and symbols.
+- **`tini`**: A lightweight PID 1 container init process that forwards signals and reaps zombie child processes before launching the main application (`/home/hellodk/service`).
+- **UBI (Red Hat Universal Base Image)**: Red Hat's `glibc`-based enterprise container base image family (`ubi8`, `ubi9`, `ubi-micro`).
+
+### Go Compiler & Linker Terms
+
+- **CGO (`CGO_ENABLED=1` vs. `CGO_ENABLED=0`)**: Controls whether Go can invoke C code and link against system `libc`. `CGO_ENABLED=1` produces a dynamically linked binary with `PT_INTERP`; `CGO_ENABLED=0` produces a purely static binary with no dynamic linker.
+- **DWARF**: Debugging information format embedded in ELF binaries that maps machine addresses to source files, functions, and types (used by `libdwarf.so` for stack traces and Go profiling).
+- **External Linker (`-ldflags="-linkmode=external"`)**: Instructs `go build` to invoke the system C linker (`gcc`/`ld`) instead of Go's internal linker, producing a standard `musl` dynamically linked ELF binary compatible with `liboneagentgo.so`.
+- **`gcc` and `musl-dev`**: The GNU C compiler and `musl` development headers/libraries needed inside `golang:alpine` when compiling with `CGO_ENABLED=1` and external linking.
+- **Go Internal Linker**: Go's built-in linker (`cmd/link`), which is used by default for pure-Go/standard-library packages unless `-linkmode=external` (or direct C code) forces external linking.
+- **`GOOS` and `GOARCH`**: Go environment variables specifying the target operating system (`linux`) and CPU architecture (`amd64` or `arm64`).
+- **`net/http`**: Go's standard HTTP client/server package used in `main.go` to expose `/health`, `/hello`, and `/chain`.
+- **Symbol Stripping (`-ldflags="-s -w"`)**: Linker flags that strip symbol tables and DWARF debug info; avoided here because OneAgent uses symbol/DWARF metadata for Go instrumentation and call-stack resolution.
+
+### Dynatrace & OneAgent Components
+
+- **ActiveGate**: Dynatrace's cluster routing and telemetry gateway (`dynakube-activegate`) that forwards OneAgent traffic, Kubernetes API monitoring, and metrics to the Dynatrace environment.
+- **`AGENT_INJECTION_SUPPRESSION_REASON_GO_MUSL_LIBC_WITH_INTERNAL_LINKER`**: Internal status flag in `liboneagentgo.so` indicating that Go instrumentation was intentionally skipped because a `musl` Go binary was linked with Go's internal linker rather than `-linkmode=external`.
+- **`cloudNativeFullStack`**: A `DynaKube` deployment mode combining host-level OneAgent DaemonSet monitoring with automatic webhook/CSI pod code-module injection.
+- **CPU & Allocation Sampling (`cpuSampling`, `allocationSampling`)**: OneAgent Go capabilities (`agentCapability.*`) that sample CPU execution and heap allocations for continuous code-level profiling.
+- **CSI Driver (`dynatrace-oneagent-csi-driver`)**: Kubernetes Container Storage Interface DaemonSet that downloads and mounts OneAgent code modules into application pods.
+- **Declarative Process Grouping**: Dynatrace settings rules that group and name detected processes using explicit properties (such as `cmdline`) instead of the default executable path.
+- **`DynaKube`**: The Kubernetes Custom Resource (`dynakubes.dynatrace.com`) defining how `dynatrace-operator` deploys OneAgent, ActiveGate, and webhook injection.
+- **Dynatrace Operator (`dynatrace-operator`)**: The Kubernetes operator managing the lifecycle of OneAgent, ActiveGate, CSI driver, and webhook configuration.
+- **Dynatrace Webhook (`dynatrace-webhook`)**: Mutating admission webhook that injects OneAgent `initContainer` setup, environment variables (`LD_PRELOAD`, `DT_STORAGE`), and volume mounts into pods in monitored namespaces.
+- **Grail & DQL (Dynatrace Query Language)**: Dynatrace's lakehouse analytics backend and query language used to inspect `spans`, `smartscapeNodes`, and `timeseries`.
+- **`injectionRules`**: Rules inside `ruxitagentproc.conf` controlling which processes or container attributes (`LINKAGE`, `KUBERNETES_NAMESPACE`, `EXE_NAME`) are included or excluded from instrumentation.
+- **`libdwarf.so` and `libelf.so.1`**: Supporting DWARF and ELF parsing shared libraries loaded by `liboneagentgo.so` to inspect Go binary symbols and call stacks.
+- **`liboneagentgo.so`**: The Dynatrace Go code module (`linux-musl-x86-64/liboneagentgo.so` on Alpine) that instruments Go HTTP servers, clients, runtime metrics, and profiling.
+- **`liboneagentproc.so`**: The primary OneAgent preloaded bootstrap library (`/opt/dynatrace/oneagent-paas/agent/lib64/liboneagentproc.so`) that detects the process technology and loads language-specific modules such as `liboneagentgo.so`.
+- **OneAgent**: Dynatrace's host and in-process monitoring agent that collects OS, container, process, trace, and profiling telemetry.
+- **`oneagentdynamizer`**: Helper binary used by OneAgent to instrument statically linked Go executables when static Go monitoring is enabled.
+- **OpenTelemetry (OTLP)**: Vendor-neutral observability SDK/protocol used to export traces, metrics, and logs to Dynatrace (`/api/v2/otlp`) without `LD_PRELOAD` injection.
+- **PurePath / Spans**: End-to-end distributed trace records captured by OneAgent for each request (such as `GET /chain`, `GET /hello`, `GET /health`, and outbound HTTP calls).
+- **`ruxitagentproc.conf` (`[blocklist]` / `ExecutableFilter`)**: Runtime configuration file read by `liboneagentproc.so`; its `[blocklist]` explicitly excludes `ld-musl-x86_64.so.1` from instrumentation.
+- **Unknown service**: Placeholder service classification shown in Dynatrace when network/request traffic is observed for a process whose code-module instrumentation failed or was skipped.
+
+### Kubernetes (`k0s`) Terms
+
+- **`k0s` & `kubeletPath`**: Lightweight Kubernetes distribution (`k0s`) that places kubelet state at `/var/lib/k0s/kubelet` instead of `/var/lib/kubelet`, requiring `csidriver.kubeletPath` in Helm values.
+- **Namespace (`dynatrace` vs. `poc`)**: Logical Kubernetes isolation boundary; `dynatrace-operator` excludes its own `dynatrace` namespace from webhook injection, so demo workloads run in `poc`.
+- **`nodeSelector`**: Kubernetes pod scheduling constraint used in `demo-apps.yaml` (`kubernetes.io/arch: amd64`, `kubernetes.io/hostname: cylon`) so `x86_64` demo pods schedule on the `amd64` node rather than `arm64`.

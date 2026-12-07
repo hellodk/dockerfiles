@@ -82,7 +82,7 @@ docker run --rm --entrypoint sh <REGISTRY_USER>/demo-go-alpine-working:v3 -c 'ld
 | **Loaded OneAgent Modules** | `liboneagentproc.so` only | `liboneagentproc.so`, `liboneagentgo.so`, `libdwarf.so`, `libelf.so.1` |
 | **Go Agent Log** | None created | `ruxitagent_service_*.log` (`Injection status: Success`, `cpuSampling = 1`, `allocationSampling = 1`) |
 | **Dynatrace Process Name** | `ld-musl-x86_64.so.1` (no `GO` technology detected) | `service` (`GO` + `musl` + `CONTAINERD`) |
-| **Dynatrace APM Service & Spans** | **None (0 services, 0 spans / Unknown service)** | **`demo-working` (`2,588` spans captured across `/chain`, `/hello`, `/health`, and outbound HTTP)** |
+| **Dynatrace APM Service & Spans** | **None (0 services, 0 spans / Unknown service)** | **`demo-working` (`2,588` spans in `v2` self-loop test; in `v3`, server spans + `6` traced client spans to `demo-broken`)** |
 
 ---
 

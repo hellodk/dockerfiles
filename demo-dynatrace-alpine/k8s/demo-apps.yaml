@@ -17,9 +17,10 @@ spec:
     spec:
       nodeSelector:
         kubernetes.io/arch: amd64
+        kubernetes.io/hostname: cylon
       containers:
         - name: service
-          image: hellodk/demo-go-alpine-broken:v1
+          image: hellodk/demo-go-alpine-broken:v2
           imagePullPolicy: Always
           env:
             - name: VARIANT
@@ -66,9 +67,10 @@ spec:
     spec:
       nodeSelector:
         kubernetes.io/arch: amd64
+        kubernetes.io/hostname: cylon
       containers:
         - name: service
-          image: hellodk/demo-go-alpine-working:v1
+          image: hellodk/demo-go-alpine-working:v2
           imagePullPolicy: Always
           env:
             - name: VARIANT

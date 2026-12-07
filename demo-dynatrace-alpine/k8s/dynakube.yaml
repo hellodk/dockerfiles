@@ -4,7 +4,7 @@ metadata:
   name: dynakube
   namespace: dynatrace
 spec:
-  apiUrl: https://ixu30838.live.dynatrace.com/api
+  apiUrl: https://<YOUR_ENVIRONMENT_ID>.live.dynatrace.com/api
   tokens: dynakube
   oneAgent:
     cloudNativeFullStack:

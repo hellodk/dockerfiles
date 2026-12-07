@@ -17,24 +17,46 @@ spec:
     spec:
       nodeSelector:
         kubernetes.io/arch: amd64
-        kubernetes.io/hostname: cylon
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1002
+        runAsGroup: 1002
+        fsGroup: 1002
       containers:
         - name: service
-          image: hellodk/demo-go-alpine-broken:v2
-          imagePullPolicy: Always
+          image: hellodk/demo-go-alpine-broken:v3
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           env:
             - name: VARIANT
               value: "broken-glibc-gcompat"
             - name: TARGET_URL
-              value: "http://demo-broken:8080/hello"
+              value: "http://demo-working:8080/hello"
           ports:
             - containerPort: 8080
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
           readinessProbe:
             httpGet:
               path: /health
               port: 8080
             initialDelaySeconds: 2
             periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
 ---
 apiVersion: v1
 kind: Service
@@ -67,24 +89,46 @@ spec:
     spec:
       nodeSelector:
         kubernetes.io/arch: amd64
-        kubernetes.io/hostname: cylon
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1002
+        runAsGroup: 1002
+        fsGroup: 1002
       containers:
         - name: service
-          image: hellodk/demo-go-alpine-working:v2
-          imagePullPolicy: Always
+          image: hellodk/demo-go-alpine-working:v3
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           env:
             - name: VARIANT
               value: "working-native-musl"
             - name: TARGET_URL
-              value: "http://demo-working:8080/hello"
+              value: "http://demo-broken:8080/hello"
           ports:
             - containerPort: 8080
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
           readinessProbe:
             httpGet:
               path: /health
               port: 8080
             initialDelaySeconds: 2
             periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
 ---
 apiVersion: v1
 kind: Service

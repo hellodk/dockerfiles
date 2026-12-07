@@ -1,3 +1,5 @@
 csidriver:
   enabled: true
+  # k0s stores kubelet data under /var/lib/k0s/kubelet.
+  # For standard kubeadm/EKS/GKE/kind clusters, change this to /var/lib/kubelet.
   kubeletPath: "/var/lib/k0s/kubelet"

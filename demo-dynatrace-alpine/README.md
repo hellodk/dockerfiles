@@ -23,8 +23,8 @@ After migrating a Go HTTP service from a UBI (`glibc`) base image to `alpine:lat
 - Build the Go binary inside an Alpine builder (`golang:1.23-alpine` + `gcc` + `musl-dev`) using `CGO_ENABLED=1` **and** `-ldflags="-linkmode=external"` so `gcc`/`ld` links `musl` externally.
 
 ### Validation
-- **`demo-working:v2`**: `/proc/7/exe` $\rightarrow$ `/home/hellodk/service`; `liboneagentgo.so`, `libdwarf.so`, and `libelf.so.1` loaded; Go agent log reported `Injection status: Success`, `cpuSampling = 1`, `allocationSampling = 1`; Dynatrace detected `SERVICE` `demo-working` with `2,588` captured spans.
-- **`demo-broken:v2`**: `/proc/7/exe` $\rightarrow$ `/lib/ld-musl-x86_64.so.1`; only `liboneagentproc.so` mapped; `0` APM services and `0` spans captured under identical HTTP load.
+- **`demo-working` (`v3`)**: `/proc/7/exe` $\rightarrow$ `/home/hellodk/service`; `liboneagentgo.so`, `libdwarf.so`, and `libelf.so.1` loaded; Go agent log reported `Injection status: Success`, `cpuSampling = 1`, `allocationSampling = 1`; Dynatrace detected `SERVICE` `demo-working` with captured server spans (`GET /chain`, `GET /hello`, `GET /health`) and traced client calls to `demo-broken` (tested with default tenant Go settings).
+- **`demo-broken` (`v3`)**: `/proc/7/exe` $\rightarrow$ `/lib/ld-musl-x86_64.so.1`; only `liboneagentproc.so` mapped; `0` APM services and `0` server spans captured under identical HTTP load.
 
 ---
 
@@ -33,13 +33,12 @@ After migrating a Go HTTP service from a UBI (`glibc`) base image to `alpine:lat
 Install the C toolchain in your Alpine builder stage and compile with external linking enabled:
 
 ```dockerfile
-FROM --platform=linux/amd64 golang:1.23-alpine AS builder
+FROM golang:1.23.12-alpine3.22 AS builder
+ARG TARGETARCH=amd64
 RUN apk add --no-cache gcc musl-dev
 WORKDIR /src
-COPY go.mod go.sum* ./
-RUN go mod download
-COPY . .
-RUN CGO_ENABLED=1 GOOS=linux GOARCH=amd64 \
+COPY go.mod main.go ./
+RUN CGO_ENABLED=1 GOOS=linux GOARCH=${TARGETARCH} \
     go build -ldflags="-linkmode=external" -o /out/service .
 ```
 
@@ -72,9 +71,9 @@ ldd /out/service
 | Aspect | Use Case 1: Broken (`glibc` + `libc6-compat`) | Use Case 2: Working (Native `musl` + External Linker) |
 |---|---|---|
 | **Dockerfile** | [`Dockerfile.broken`](Dockerfile.broken) | [`Dockerfile.working`](Dockerfile.working) |
-| **Builder Image** | `golang:1.23-bookworm` (`glibc`) | `golang:1.23-alpine` (`musl` + `gcc` + `musl-dev`) |
+| **Builder Image** | `golang:1.23.12-bookworm` (`glibc`) | `golang:1.23.12-alpine3.22` (`musl` + `gcc` + `musl-dev`) |
 | **Build Command** | `CGO_ENABLED=1 go build -ldflags="-linkmode=external"` | `CGO_ENABLED=1 go build -ldflags="-linkmode=external"` |
-| **Runtime Base Image** | `alpine:latest` + `tini` + `libc6-compat` | `alpine:latest` + `tini` (no `libc6-compat` / `gcompat`) |
+| **Runtime Base Image** | `alpine:3.22.2` + `tini` + `tzdata` + `libc6-compat` | `alpine:3.22.2` + `tini` + `tzdata` (no `libc6-compat` / `gcompat`) |
 | **ELF `PT_INTERP`** | `/lib64/ld-linux-x86-64.so.2` | `/lib/ld-musl-x86_64.so.1` |
 | **`/proc/<pid>/exe`** | `/lib/ld-musl-x86_64.so.1` | `/home/hellodk/service` |
 | **`/proc/<pid>/cmdline`** | `ld-linux-x86-64.so.2 --argv0 /home/hellodk/service --preload /lib/libgcompat.so.0 ... -- /home/hellodk/service` | `/home/hellodk/service` |
@@ -116,12 +115,12 @@ flowchart LR
 flowchart TD
     Start["Building Go Binary on Alpine (musl)"] --> CGO{"CGO_ENABLED=1?"}
     CGO -- "No (CGO_ENABLED=0)" --> Static["Static ELF (No PT_INTERP)"]
-    Static --> StaticRes["LD_PRELOAD Skipped; Requires oneagentdynamizer Static Go Mode"]
+    Static --> StaticRes["LD_PRELOAD Skipped, Requires oneagentdynamizer Static Go Mode"]
     CGO -- "Yes (CGO_ENABLED=1)" --> Linker{"Linker Mode?"}
-    Linker -- "Default (Internal Linker)" --> Internal["Go Internal Linker (.hash, No External libc Startup)"]
+    Linker -- "Default Internal Linker" --> Internal["Go Internal Linker (.hash, No External libc Startup)"]
     Internal --> InternalRes["Suppressed: AGENT_INJECTION_SUPPRESSION_REASON_GO_MUSL_LIBC_WITH_INTERNAL_LINKER"]
-    Linker -- "-ldflags='-linkmode=external'" --> External["gcc + musl-dev External Linker"]
-    External --> ExternalRes["Dynamic musl ELF -> liboneagentgo.so Injected Cleanly"]
+    Linker -- "External Linker (-linkmode=external)" --> External["gcc and musl-dev External Linker"]
+    External --> ExternalRes["Dynamic musl ELF loads liboneagentgo.so cleanly"]
 ```
 
 ### 3. Kubernetes (`k0s`) OneAgent Injection & Telemetry Pipeline
@@ -131,18 +130,18 @@ sequenceDiagram
     participant DK as DynaKube CR
     participant OP as dynatrace-operator
     participant WH as dynatrace-webhook
-    participant CSI as oneagent-csi-driver (/var/lib/k0s/kubelet)
-    participant POD as demo-working Pod (poc namespace)
-    participant AG as ActiveGate / Dynatrace Grail
+    participant CSI as oneagent-csi-driver
+    participant POD as demo-working Pod
+    participant AG as ActiveGate and Grail
 
-    DK->>OP: Reconcile cloudNativeFullStack (namespace: poc)
-    Note over OP: Skips dynatrace namespace; labels poc for injection
-    OP->>WH: Sync ruxitagentproc.json & bootstrapper config
-    WH->>POD: Inject initContainer + LD_PRELOAD + volume mounts
-    CSI->>POD: Mount OneAgent binaries (linux-musl-x86-64)
-    POD->>POD: tini spawns /home/hellodk/service
+    DK->>OP: Reconcile cloudNativeFullStack for poc namespace
+    Note over OP: Skips dynatrace namespace and labels poc for injection
+    OP->>WH: Sync ruxitagentproc.json and bootstrapper config
+    WH->>POD: Inject initContainer, LD_PRELOAD, and volume mounts
+    CSI->>POD: Mount OneAgent binaries from k0s kubeletPath
+    POD->>POD: tini spawns service binary
     POD->>POD: liboneagentproc.so loads liboneagentgo.so
-    POD->>AG: Send spans (GET /chain, /hello, /health) & Go profiling
+    POD->>AG: Send spans and Go CPU or allocation profiling
 ```
 
 ---
@@ -219,7 +218,8 @@ Adding `-ldflags="-linkmode=external"` causes `go build` to link via `gcc` (`mus
 ### 1. Install Dynatrace Operator & `DynaKube`
 
 > **Important (`k0s` & Webhook Namespaces):**
-> - On `k0s`, kubelet lives at `/var/lib/k0s/kubelet` instead of `/var/lib/kubelet`, so set `csidriver.kubeletPath: "/var/lib/k0s/kubelet"`.
+> - On `k0s`, kubelet lives at `/var/lib/k0s/kubelet` instead of `/var/lib/kubelet`, so set `csidriver.kubeletPath: "/var/lib/k0s/kubelet"` (for standard kubeadm/EKS/GKE/kind clusters, change it back to `/var/lib/kubelet`).
+> - On `k0s`, containerd's socket is `/run/k0s/containerd.sock` rather than `/run/containerd/containerd.sock`, so the Dynatrace **Kubernetes $\rightarrow$ Pod $\rightarrow$ Processes** tab may display `No processes found` even when instrumentation is active; inspect **Services** and **Infrastructure & Operations $\rightarrow$ Hosts $\rightarrow$ Processes** instead.
 > - `dynatrace-operator` intentionally skips webhook injection in its own `dynatrace` namespace, so deploy application workloads into a separate monitored namespace (e.g., `poc`).
 
 ```bash
@@ -247,12 +247,14 @@ kubectl apply -f k8s/dynakube.yaml
 ### 2. Build & Push Both Images
 
 ```bash
-docker build -f Dockerfile.broken -t <REGISTRY_USER>/demo-go-alpine-broken:v2 .
-docker push <REGISTRY_USER>/demo-go-alpine-broken:v2
+docker build --platform linux/amd64 -f Dockerfile.broken -t <REGISTRY_USER>/demo-go-alpine-broken:v3 .
+docker push <REGISTRY_USER>/demo-go-alpine-broken:v3
 
-docker build -f Dockerfile.working -t <REGISTRY_USER>/demo-go-alpine-working:v2 .
-docker push <REGISTRY_USER>/demo-go-alpine-working:v2
+docker build --platform linux/amd64 -f Dockerfile.working -t <REGISTRY_USER>/demo-go-alpine-working:v3 .
+docker push <REGISTRY_USER>/demo-go-alpine-working:v3
 ```
+
+Update the `image:` fields in `k8s/demo-apps.yaml` to match `<REGISTRY_USER>/demo-go-alpine-broken:v3` and `<REGISTRY_USER>/demo-go-alpine-working:v3` before deploying (`demo-working`'s `/chain` calls `demo-broken`'s `/hello` and vice versa so cross-service unknown/uninstrumented downstream behavior is also visible in distributed traces).
 
 ### 3. Deploy & Generate Traffic
 
@@ -374,4 +376,4 @@ If you are running a closed-source/third-party `glibc` binary and cannot recompi
 
 - **`k0s` & `kubeletPath`**: Lightweight Kubernetes distribution (`k0s`) that places kubelet state at `/var/lib/k0s/kubelet` instead of `/var/lib/kubelet`, requiring `csidriver.kubeletPath` in Helm values.
 - **Namespace (`dynatrace` vs. `poc`)**: Logical Kubernetes isolation boundary; `dynatrace-operator` excludes its own `dynatrace` namespace from webhook injection, so demo workloads run in `poc`.
-- **`nodeSelector`**: Kubernetes pod scheduling constraint used in `demo-apps.yaml` (`kubernetes.io/arch: amd64`, `kubernetes.io/hostname: cylon`) so `x86_64` demo pods schedule on the `amd64` node rather than `arm64`.
+- **`nodeSelector`**: Kubernetes pod scheduling constraint used in `demo-apps.yaml` (`kubernetes.io/arch: amd64`) so `x86_64` demo pods schedule on `amd64` nodes rather than `arm64`.

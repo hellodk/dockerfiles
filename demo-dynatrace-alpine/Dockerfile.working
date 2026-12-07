@@ -1,20 +1,19 @@
-FROM --platform=linux/amd64 golang:1.23-alpine AS builder
+FROM golang:1.23.12-alpine3.22 AS builder
+ARG TARGETARCH=amd64
 RUN apk add --no-cache gcc musl-dev
 WORKDIR /src
 COPY go.mod main.go ./
-RUN CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -ldflags="-linkmode=external" -o /out/service .
+RUN CGO_ENABLED=1 GOOS=linux GOARCH=${TARGETARCH} go build -ldflags="-linkmode=external" -o /out/service .
 
-FROM --platform=linux/amd64 alpine:latest
+FROM alpine:3.22.2
 ENV TZ=Asia/Kolkata
 RUN addgroup -g 1002 hellodk \
     && adduser -D -u 1002 -G hellodk hellodk \
-    && apk add --no-cache tini \
-    && cp /sbin/tini /home/hellodk/tini \
-    && chown -R hellodk:hellodk /home/hellodk \
-    && chmod 755 /home/hellodk/tini
+    && apk add --no-cache tini tzdata \
+    && chown -R hellodk:hellodk /home/hellodk
 
 USER hellodk
 WORKDIR /home/hellodk
 COPY --from=builder --chown=hellodk:hellodk /out/service /home/hellodk/service
 EXPOSE 8080
-CMD ["/home/hellodk/tini", "--", "/home/hellodk/service"]
+CMD ["/sbin/tini", "--", "/home/hellodk/service"]

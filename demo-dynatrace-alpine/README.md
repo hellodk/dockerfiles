@@ -134,9 +134,9 @@ sequenceDiagram
     participant WH as dynatrace-webhook
     participant CSI as oneagent-csi-driver
     participant INIT as Pod initContainer
-    participant APP1 as "Use Case 1: demo-broken"
-    participant APP2 as "Use Case 2: demo-working"
-    participant AG as "ActiveGate and Grail"
+    participant APP1 as Use Case 1 - demo-broken
+    participant APP2 as Use Case 2 - demo-working
+    participant AG as ActiveGate and Grail
 
     DK->>OP: Reconcile cloudNativeFullStack for poc namespace
     Note over OP: Skips dynatrace namespace and labels poc for injection
@@ -145,8 +145,8 @@ sequenceDiagram
     CSI->>INIT: Mount OneAgent binaries from k0s kubeletPath
     INIT->>APP1: Write ruxitagentproc.conf and /etc/ld.so.preload
     INIT->>APP2: Write ruxitagentproc.conf and /etc/ld.so.preload
-    APP1->>APP1: tini spawns service -> gcompat re-execs ld-musl-x86_64.so.1
-    Note over APP1: /proc/pid/exe = ld-musl-x86_64.so.1 (blocklisted; 0 spans)
+    APP1->>APP1: tini spawns service and gcompat re-execs ld-musl-x86_64.so.1
+    Note over APP1: /proc/pid/exe = ld-musl-x86_64.so.1 (blocklisted, 0 spans)
     APP2->>APP2: tini spawns service directly (/proc/pid/exe = /home/hellodk/service)
     APP2->>APP2: liboneagentproc.so loads liboneagentgo.so + libdwarf.so + libelf.so.1
     APP2->>AG: Send server spans, client spans to demo-broken, and Go profiling

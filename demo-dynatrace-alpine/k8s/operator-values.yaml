@@ -1,0 +1,3 @@
+csidriver:
+  enabled: true
+  kubeletPath: "/var/lib/k0s/kubelet"

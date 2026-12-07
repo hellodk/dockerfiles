@@ -1,0 +1,22 @@
+apiVersion: dynatrace.com/v1beta5
+kind: DynaKube
+metadata:
+  name: dynakube
+  namespace: dynatrace
+spec:
+  apiUrl: https://ixu30838.live.dynatrace.com/api
+  tokens: dynakube
+  oneAgent:
+    cloudNativeFullStack:
+      nodeSelector:
+        kubernetes.io/arch: amd64
+      namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: poc
+  activeGate:
+    capabilities:
+      - routing
+      - kubernetes-monitoring
+      - metrics-ingest
+    nodeSelector:
+      kubernetes.io/arch: amd64

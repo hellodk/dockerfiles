@@ -215,6 +215,7 @@ Adding `-ldflags="-linkmode=external"` causes `go build` to link via `gcc` (`mus
 - [`main.go`](main.go) / [`go.mod`](go.mod): Standard Go HTTP service exposing `/health`, `/hello`, and `/chain` (makes an outbound HTTP request to `TARGET_URL` to exercise distributed tracing).
 - [`Dockerfile.broken`](Dockerfile.broken): Reproduces the broken `glibc` + `libc6-compat` + `tini` + `tzdata` pattern on `alpine:3.22.2`.
 - [`Dockerfile.working`](Dockerfile.working): Fixed native `musl` + `-ldflags="-linkmode=external"` + `tini` + `tzdata` build on `alpine:3.22.2` without `libc6-compat`.
+- [`Dockerfile.multistage`](Dockerfile.multistage): Complete production-style multi-stage template (`go mod download`, `CC=gcc`, `LABEL`s, `/etc/localtime` + `/etc/timezone`, `tini`, `tzdata`, non-root `hellodk`) ready for Go services.
 - [`k8s/operator-values.yaml`](k8s/operator-values.yaml): Helm values for `dynatrace-operator` on `k0s` (`csidriver.kubeletPath: "/var/lib/k0s/kubelet"`).
 - [`k8s/dynakube.yaml`](k8s/dynakube.yaml): `DynaKube` (`cloudNativeFullStack`) template scoped to the `poc` namespace and `amd64` nodes.
 - [`k8s/demo-apps.yaml`](k8s/demo-apps.yaml): Deployments and Services for `demo-broken` and `demo-working` in `poc`.

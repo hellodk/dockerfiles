@@ -1,0 +1,41 @@
+# syntax=docker/dockerfile:1
+
+# ---- Stage 1: Alpine Go Builder (native musl + external linker) ----
+FROM golang:1.23.12-alpine3.22 AS builder
+ARG TARGETARCH=amd64
+
+# On Alpine, musl-dev provides libc-dev (the C headers and linking stubs).
+RUN apk add --no-cache gcc musl-dev
+
+WORKDIR /src
+COPY go.mod go.sum* ./
+RUN go mod download
+
+COPY . .
+RUN CGO_ENABLED=1 GOOS=linux GOARCH=${TARGETARCH} CC=gcc \
+    go build -ldflags="-linkmode=external" -o /out/service .
+
+# ---- Stage 2: Minimal Alpine Runtime (no gcc, no musl-dev, no libc6-compat) ----
+FROM alpine:3.22.2
+
+LABEL maintainer="hellodk" \
+      releaseversion="1.0" \
+      applicationname="hellodkv3" \
+      is-production="false"
+
+ENV TZ="Asia/Kolkata"
+
+RUN addgroup -g 1002 hellodk \
+    && adduser -u 1002 -D -G hellodk -h /home/hellodk hellodk \
+    && chown -R hellodk:hellodk /home/hellodk \
+    && apk add --no-cache tini tzdata \
+    && cp /usr/share/zoneinfo/Asia/Kolkata /etc/localtime \
+    && echo "Asia/Kolkata" > /etc/timezone
+
+USER hellodk
+WORKDIR /home/hellodk
+
+COPY --from=builder --chown=hellodk:hellodk --chmod=0755 /out/service /home/hellodk/service
+
+EXPOSE 8080
+CMD ["/sbin/tini", "--", "/home/hellodk/service"]
